@@ -1,0 +1,33 @@
+
+# Виртуальные окружения
+.venv/
+venv/
+env/
+
+# Кэш Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Секреты и переменные окружения
+.env
+.env.*
+!.env.example
+.aws/
+*secretkeys*
+
+# Временные файлы
+*.log
+*.tmp
+.DS_Store
+
+# Данные и обученные модели
+data/
+models/
+*.pkl
+*.joblib
+
+# Настройки редакторов
+.vscode/
+.idea/
