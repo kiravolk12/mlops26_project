@@ -31,3 +31,8 @@ models/
 # Настройки редакторов
 .vscode/
 .idea/
+
+# MLflow
+mlruns/
+mlartifacts/
+mlflow.db
