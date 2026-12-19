@@ -21,88 +21,112 @@ from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 S3_BUCKET = "mlops26-course-bucket"
 S3_KEY = "prepared/listings.csv"
 
-s3 = boto3.client(
-    "s3",
-    endpoint_url="https://storage.yandexcloud.net",
-    region_name="ru-central1",
-)
+def read_s3_csv(bucket, key, s3=None):
+    if s3 is None:
+        s3 = boto3.client(
+            "s3",
+            endpoint_url="https://storage.yandexcloud.net",
+            region_name="ru-central1",
+        )
 
-def read_s3_csv(bucket, key):
     response = s3.get_object(Bucket=bucket, Key=key)
     df = pd.read_csv(response["Body"])
     return df
 
-df_listings = read_s3_csv(S3_BUCKET, S3_KEY)
+def prepare_data(df_listings):
+    df_listings = df_listings.drop_duplicates()
 
-df_listings = df_listings.drop_duplicates()
+    X = df_listings.drop(columns=["price"])
+    y = df_listings["price"]
 
-X = df_listings.drop(columns=["price"])
-y = df_listings["price"]
+    return X, y
 
-splitter = GroupShuffleSplit(
-    n_splits=1,
-    test_size=0.4,
-    random_state=42
-)
+def split_data(X, y):
+    splitter = GroupShuffleSplit(
+        n_splits=1,
+        test_size=0.4,
+        random_state=42
+    )
 
-train_idx, test_idx = next(
-    splitter.split(X, y, groups=X["listing_id"])
-)
+    train_idx, test_idx = next(
+        splitter.split(X, y, groups=X["listing_id"])
+    )
 
-X_train = X.iloc[train_idx].copy()
-X_test = X.iloc[test_idx].copy()
+    X_train = X.iloc[train_idx].copy()
+    X_test = X.iloc[test_idx].copy()
 
-y_train = y.iloc[train_idx].copy()
-y_test = y.iloc[test_idx].copy()
+    y_train = y.iloc[train_idx].copy()
+    y_test = y.iloc[test_idx].copy()
 
-X_train = X_train.drop(columns=["listing_id", "snapshot_date"])
-X_test = X_test.drop(columns=["listing_id", "snapshot_date"])
+    X_train = X_train.drop(columns=["listing_id", "snapshot_date"])
+    X_test = X_test.drop(columns=["listing_id", "snapshot_date"])
 
-print("Размер train:", X_train.shape)
-print("Размер test:", X_test.shape)
+    return X_train, X_test, y_train, y_test
 
-num_cols = X_train.select_dtypes(include='number').columns
-cat_cols = X_train.select_dtypes(include='object').columns
+def build_pipeline(X_train, n_estimators=100):
+    num_cols = X_train.select_dtypes(include='number').columns
+    cat_cols = X_train.select_dtypes(include='object').columns
 
-num_pipe = Pipeline([
-    ('fill', SimpleImputer(strategy='median')),
-    ('scale', StandardScaler())
-])
+    num_pipe = Pipeline([
+        ('fill', SimpleImputer(strategy='median')),
+        ('scale', StandardScaler())
+    ])
 
+    category_pipe = Pipeline([
+        ('encode', OneHotEncoder(
+            handle_unknown='ignore',
+            sparse_output=False
+        ))
+    ])
 
-category_pipe = Pipeline([
-    ('encode', OneHotEncoder(handle_unknown='ignore',
-                            sparse_output=False))
-])
+    prepare = ColumnTransformer([
+        ('numbers', num_pipe, num_cols),
+        ('category', category_pipe, cat_cols)
+    ], remainder='drop')
 
-prepare = ColumnTransformer([
-    ('numbers', num_pipe, num_cols),
-    ('category', category_pipe, cat_cols)
-], remainder='drop')
+    pipeline = Pipeline([
+        ('prepare', prepare),
+        ('model', TransformedTargetRegressor(
+            regressor=RandomForestRegressor(
+                n_estimators=n_estimators,
+                random_state=42
+            ),
+            func=np.log1p,
+            inverse_func=np.expm1
+        ))
+    ])
 
-pipeline = Pipeline([
-    ('prepare', prepare),
-    ('model', TransformedTargetRegressor(
-        regressor=RandomForestRegressor(random_state=42),
-        func=np.log1p,
-        inverse_func=np.expm1
-    ))
-])
+    return pipeline
 
-pipeline.fit(X_train, y_train)
+def main():
+    df_listings = read_s3_csv(S3_BUCKET, S3_KEY)
 
-y_pred = pipeline.predict(X_test)
+    X, y = prepare_data(df_listings)
 
-print('MAE:', mean_absolute_error(y_test, y_pred))
-print('RMSE:', root_mean_squared_error(y_test, y_pred))
+    X_train, X_test, y_train, y_test = split_data(X, y)
 
-MODEL_DIR = "/artifacts"
+    print("Размер train:", X_train.shape)
+    print("Размер test:", X_test.shape)
 
-os.makedirs(MODEL_DIR, exist_ok=True)
+    pipeline = build_pipeline(X_train)
 
-model_path = os.path.join(MODEL_DIR, "model.pkl")
+    pipeline.fit(X_train, y_train)
 
-with open(model_path, "wb") as file:
-    pickle.dump(pipeline, file)
+    y_pred = pipeline.predict(X_test)
 
-print("Модель сохранена:", model_path)
+    print('MAE:', mean_absolute_error(y_test, y_pred))
+    print('RMSE:', root_mean_squared_error(y_test, y_pred))
+
+    MODEL_DIR = "/artifacts"
+
+    os.makedirs(MODEL_DIR, exist_ok=True)
+
+    model_path = os.path.join(MODEL_DIR, "model.pkl")
+
+    with open(model_path, "wb") as file:
+        pickle.dump(pipeline, file)
+
+    print("Модель сохранена:", model_path)
+
+if __name__ == "__main__":
+    main()
